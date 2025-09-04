@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>八字排盘 — 可运行版</title>
+<style>
+  body{font-family: Arial, "Microsoft Yahei", sans-serif; background:#f6f7fb; margin:0; padding:18px;}
+  .wrap{max-width:900px;margin:12px auto;background:#fff;padding:18px;border-radius:10px;box-shadow:0 8px 30px rgba(15,23,42,0.08);}
+  h1{margin:0 0 12px;font-size:20px}
+  label{display:block;margin-top:8px;color:#333;font-size:13px}
+  input,select,button,textarea{width:100%;padding:8px;border-radius:8px;border:1px solid #e6e9ef;box-sizing:border-box}
+  .row{display:flex;gap:12px;margin-top:8px}
+  .col{flex:1}
+  button{background:#0ea5a4;color:#fff;border:none;cursor:pointer;padding:10px 12px;border-radius:8px}
+  .result{margin-top:16px;padding:12px;background:#fbfbff;border-radius:8px;border:1px solid #eceef6}
+  .pillars{display:flex;gap:10px;margin-top:8px;flex-wrap:wrap}
+  .pill{background:#fff;padding:10px;border-radius:8px;border:1px solid #f0f3fa;min-width:100px;text-align:center}
+  .small{font-size:13px;color:#666;margin-top:8px}
+  pre{background:#fafafa;padding:8px;border-radius:6px;border:1px solid #eee;overflow:auto}
+  @media (max-width:700px){ .row{flex-direction:column} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>八字排盘 — 可运行演示（近似）</h1>
+
+  <label>姓名</label>
+  <input id="name" placeholder="客户姓名（可空）" />
+
+  <div class="row">
+    <div class="col">
+      <label>出生日期</label>
+      <input id="date" type="date" value="1982-05-30" />
+    </div>
+    <div class="col">
+      <label>出生时间（本地时）</label>
+      <input id="time" type="time" value="11:00" />
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="col">
+      <label>时区（如 +8）</label>
+      <input id="tz" value="+8" />
+    </div>
+    <div class="col">
+      <label>经度（°E，例如 113.2644）</label>
+      <input id="lon" value="113.2644" />
+    </div>
+  </div>
+
+  <div class="row" style="margin-top:12px">
+    <div class="col"><button id="gen">生成八字</button></div>
+    <div class="col"><button id="save">保存记录</button></div>
+    <div class="col"><button id="export">导出 .doc</button></div>
+  </div>
+
+  <div id="out" class="result" style="display:none">
+    <div><strong>八字命盘（年 / 月 / 日 / 时）</strong></div>
+    <div class="pillars" id="pillars"></div>
+
+    <div class="small" id="elements"></div>
+    <canvas id="chart" width="800" height="200" style="margin-top:8px;border-radius:6px;border:1px solid #eee"></canvas>
+    <div class="small" id="corr"></div>
+
+    <div style="margin-top:10px"><strong>十神（示例）</strong><div id="tens" class="small"></div></div>
+    <div style="margin-top:10px"><strong>用神 / 忌神（简化）</strong><div id="yongji" class="small"></div></div>
+    <div style="margin-top:10px"><strong>大运（示例）</strong><div id="dayun" class="small"></div></div>
+    <div style="margin-top:10px"><strong>未来10年逐年（示例）</strong><div id="yearly" class="small"></div></div>
+
+    <div style="margin-top:10px">
+      <strong>调试信息</strong>
+      <pre id="debug"></pre>
+    </div>
+  </div>
+
+  <div style="margin-top:14px" class="small">说明：本版本为离线近似排盘（用于演示）。若需高精度节气/真太阳时/藏干判定，请使用后端历算库。</div>
+</div>
+
+<script>
+// --- Data ---
+const stems = ['甲','乙','丙','丁','戊','己','庚','辛','壬','癸'];
+const branches = ['子','丑','寅','卯','辰','巳','午','未','申','酉','戌','亥'];
+const elementOfStem = { '甲':'木','乙':'木','丙':'火','丁':'火','戊':'土','己':'土','庚':'金','辛':'金','壬':'水','癸':'水' };
+const elementOfBranch = { '子':'水','丑':'土','寅':'木','卯':'木','辰':'土','巳':'火','午':'火','未':'土','申':'金','酉':'金','戌':'土','亥':'水' };
+const elementCycle = ['木','火','土','金','水'];
+
+// --- Helpers ---
+function mod(n,m){ return ((n % m) + m) % m; }
+function elementIndex(el){ return elementCycle.indexOf(el); }
+function relationToDayStem(dayStem, otherStem){
+  const dEl = elementOfStem[dayStem], oEl = elementOfStem[otherStem];
+  const samePol = (['甲','丙','戊','庚','壬'].includes(dayStem) && ['甲','丙','戊','庚','壬'].includes(otherStem)) ||
+                  (['乙','丁','己','辛','癸'].includes(dayStem) && ['乙','丁','己','辛','癸'].includes(otherStem));
+  const di = elementIndex(dEl), oi = elementIndex(oEl);
+  if(dEl === oEl) return samePol ? '比肩' : '劫财';
+  if((di+1)%5 === oi) return samePol ? '食神' : '伤官';
+  if((di+2)%5 === oi) return samePol ? '正财' : '偏财';
+  if((di+3)%5 === oi) return samePol ? '正官' : '七杀';
+  if((di+4)%5 === oi) return samePol ? '正印' : '偏印';
+  return '';
+}
+
+// --- Julian / Equation of Time (approx Meeus) ---
+function toJulianDayUTC(d){
+  const y = d.getUTCFullYear();
+  let m = d.getUTCMonth() + 1;
+  let D = d.getUTCDate() + (d.getUTCHours() + d.getUTCMinutes()/60 + d.getUTCSeconds()/3600)/24.0;
+  let Y = y, M = m;
+  if(M <= 2){ Y = y-1; M = m+12; }
+  const A = Math.floor(Y/100);
+  const B = 2 - A + Math.floor(A/4);
+  const JD = Math.floor(365.25*(Y+4716)) + Math.floor(30.6001*(M+1)) + D + B - 1524.5;
+  return JD;
+}
+function julianCentury(JD){ return (JD - 2451545.0)/36525.0; }
+function equationOfTimeMinutes(dateUTC){
+  const JD = toJulianDayUTC(dateUTC);
+  const T = julianCentury(JD);
+  const L0 = (280.46646 + 36000.76983*T + 0.0003032*T*T) % 360;
+  const e = 0.016708634 - 0.000042037*T - 0.0000001267*T*T;
+  const M = (357.52911 + 35999.05029*T - 0.0001537*T*T) % 360;
+  const Mrad = M * Math.PI/180;
+  const obliq = 23.439291 - 0.0130042*T;
+  const y = Math.tan((obliq*Math.PI/180)/2);
+  const y2 = y*y;
+  const sin2L0 = Math.sin(2*L0*Math.PI/180);
+  const sinM = Math.sin(Mrad);
+  const cos2L0 = Math.cos(2*L0*Math.PI/180);
+  const sin4L0 = Math.sin(4*L0*Math.PI/180);
+  const sin2M = Math.sin(2*Mrad);
+  const Etime = y2*sin2L0 - 2*e*sinM + 4*e*y2*sinM*cos2L0 - 0.5*y2*y2*sin4L0 - 1.25*e*e*sin2M;
+  return Etime * 4.0;
+}
+function longitudeMinutes(lon){ return lon*4.0; }
+function calcTrueSolarCorrectionMinutes(localDate, longitude, tzHours){
+  const utcMillis = localDate.getTime() - (tzHours * 3600000);
+  const dateUTC = new Date(utcMillis);
+  const EoT = equationOfTimeMinutes(dateUTC);
+  const longMin = longitudeMinutes(longitude);
+  const standardMeridianMin = tzHours * 60;
+  return EoT + longMin - standardMeridianMin;
+}
+
+// --- Pillars (approx) ---
+function yearPillar(d){
+  const y = d.getFullYear();
+  const offset = y - 1984; // 1984甲子起点
+  let si = mod(offset,10);
+  let bi = mod(offset,12);
+  // LiChun approx: Feb 4
+  const isBeforeLiChun = (d.getMonth()<1) || (d.getMonth()===1 && d.getDate()<4);
+  if(isBeforeLiChun){ si = mod(si-1,10); bi = mod(bi-1,12); }
+  return [stems[si], branches[bi]];
+}
+function monthPillar(d, yearStem){
+  const year = d.getFullYear();
+  const base = new Date(year,1,4); // Feb 4 approximate
+  const diffDays = Math.floor((d - base)/(24*3600*1000));
+  let steps = Math.floor(diffDays/30.44);
+  steps = mod(steps,12);
+  const bi = mod(2+steps,12);
+  const yearStemIndex = stems.indexOf(yearStem);
+  const firstStem = mod(yearStemIndex*2 + 2, 10);
+  const si = mod(firstStem + steps, 10);
+  return [stems[si], branches[bi]];
+}
+function dayPillar(d){
+  const epoch = Date.UTC(1984,1,2);
+  const dUTC = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const days = Math.floor((dUTC - epoch)/86400000);
+  return [stems[mod(days,10)], branches[mod(days,12)]];
+}
+function hourPillar(dayStem, hour){
+  const bi = Math.floor(mod(Math.floor((hour+1)/2),12));
+  const dayStemIndex = stems.indexOf(dayStem);
+  const start = [0,2,4,6,8][Math.floor(dayStemIndex/2)];
+  const si = mod(start + bi, 10);
+  return [stems[si], branches[bi]];
+}
+
+function countElements(cols){
+  const counts = {'木':0,'火':0,'土':0,'金':0,'水':0};
+  cols.forEach(([tg,dz])=>{ counts[elementOfStem[tg]] += 1; counts[elementOfBranch[dz]] += 1; });
+  return counts;
+}
+function decideYongJi(counts){
+  const entries = Object.entries(counts).sort((a,b)=>a[1]-b[1]);
+  return { yong: entries[0][0], ji: entries[entries.length-1][0] };
+}
+
+// --- UI wiring ---
+const genBtn = document.getElementById('gen');
+const saveBtn = document.getElementById('save');
+const expBtn = document.getElementById('export');
+const out = document.getElementById('out');
+const pillarsEl = document.getElementById('pillars');
+const elementsEl = document.getElementById('elements');
+const chart = document.getElementById('chart');
+const ctx = chart.getContext('2d');
+const corrEl = document.getElementById('corr');
+const tensEl = document.getElementById('tens');
+const yongjiEl = document.getElementById('yongji');
+const dayunEl = document.getElementById('dayun');
+const yearlyEl = document.getElementById('yearly');
+const debugEl = document.getElementById('debug');
+
+function renderBars(data){
+  const w = chart.width, h = chart.height;
+  ctx.clearRect(0,0,w,h);
+  const pad = 36;
+  const barW = (w - pad*2)/data.length * 0.6;
+  const maxV = Math.max(...data.map(d=>d.value),1);
+  data.forEach((d,i)=>{
+    const x = pad + i*((w - pad*2)/data.length) + ((w - pad*2)/data.length - barW)/2;
+    const barH = (h - pad*2) * (d.value / maxV);
+    const y = h - pad - barH;
+    ctx.fillStyle = '#0ea5a4';
+    ctx.fillRect(x, y, barW, barH);
+    ctx.fillStyle = '#333';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(d.name, x, h - 10);
+    ctx.fillText(d.value, x, y - 8);
+  });
+}
+
+function generateDaYun(birthDate, dayStem){
+  const startYear = birthDate.getFullYear() + 8;
+  const arr = [];
+  const idx = stems.indexOf(dayStem);
+  for(let i=0;i<8;i++){
+    const year = startYear + i*10;
+    const s = stems[mod(idx + i, 10)];
+    const b = branches[mod(2 + i, 12)];
+    arr.push({year, text: `${year} 起：${s}${b}`});
+  }
+  return arr;
+}
+
+function makeYearly(counts, yong, ji){
+  const start = new Date().getFullYear();
+  const arr = [];
+  for(let i=0;i<10;i++){
+    const y = start + i;
+    let t = '';
+    t += counts[yong] >= 1 ? `事业：${y}年利于展开事业；` : `事业：${y}年宜稳重行事；`;
+    t += counts[yong] >= 2 ? `财运：资金相对顺畅；` : `财运：宜保守理财；`;
+    t += counts[ji] >= 2 ? `婚姻：注意沟通；` : `婚姻：较为平稳；`;
+    t += counts[ji] >= 3 ? `健康：注意休息与检查。` : `健康：注意作息平衡。`;
+    arr.push({year: y, text: t});
+  }
+  return arr;
+}
+
+genBtn.addEventListener('click', ()=>{
+  // read inputs
+  const name = document.getElementById('name').value.trim();
+  const dateStr = document.getElementById('date').value;
+  const timeStr = document.getElementById('time').value;
+  const tz = parseFloat(document.getElementById('tz').value || '8');
+  const lon = parseFloat(document.getElementById('lon').value || '113.2644');
+  if(!dateStr || !timeStr){ alert('请填写出生日期与时间'); return; }
+  const [hh,mm] = timeStr.split(':').map(n=>parseInt(n,10));
+  const parts = dateStr.split('-').map(Number);
+  const localDate = new Date(parts[0], parts[1]-1, parts[2], hh, mm, 0, 0);
+  // compute correction minutes and true solar time
+  const corr = calcTrueSolarCorrectionMinutes(localDate, lon, tz);
+  const trueDate = new Date(localDate.getTime() + corr*60000);
+  // pillars
+  const yp = yearPillar(trueDate);
+  const mp = monthPillar(trueDate, yp[0]);
+  const dp = dayPillar(trueDate);
+  const hp = hourPillar(dp[0], trueDate.getHours());
+  const cols = [yp, mp, dp, hp];
+  const counts = countElements(cols);
+  const yj = decideYongJi(counts);
+  // ten gods on stems
+  const dayStem = dp[0];
+  const tens = { nd: relationToDayStem(dayStem, yp[0]), md: relationToDayStem(dayStem, mp[0]), hd: relationToDayStem(dayStem, hp[0]) };
+  // render results
+  pillarsEl.innerHTML = '';
+  cols.forEach(c=>{
+    const el = document.createElement('div');
+    el.className = 'pill';
+    el.innerHTML = `<div style="font-weight:700;font-size:16px">${c[0]}${c[1]}</div><div style="font-size:12px;color:#666">${elementOfStem[c[0]]} · ${elementOfBranch[c[1]]}</div>`;
+    pillarsEl.appendChild(el);
+  });
+  elementsEl.textContent = '五行计数：' + Object.entries(counts).map(([k,v])=>`${k}:${v}`).join(' | ');
+  renderBars(Object.keys(counts).map(k=>({name:k, value:counts[k]})));
+  corrEl.textContent = '真太阳时修正（近似）: ' + corr.toFixed(2) + ' 分钟 (已用于排盘)';
+  tensEl.textContent = `年干：${tens.nd} ，月干：${tens.md} ，时干：${tens.hd}`;
+  yongjiEl.textContent = `用神(简)：${yj.yong}；忌神(简)：${yj.ji}`;
+  const dayun = generateDaYun(trueDate, dp[0]);
+  dayunEl.innerHTML = dayun.map(d=>d.text).join('<br/>');
+  const yearly = makeYearly(counts, yj.yong, yj.ji);
+  yearlyEl.innerHTML = yearly.map(y=>`<div style="margin-bottom:6px"><strong>${y.year}：</strong>${y.text}</div>`).join('');
+  debugEl.textContent = `本地时间：${localDate.toString()}\n应用修正后时间：${trueDate.toString()}\n日主：${dp[0]}\n五行计数：${JSON.stringify(counts)}\n`;
+  out.style.display = 'block';
+  window._last = {name, dateStr, timeStr, tz, lon, cols, counts, yj, tens, dayun, yearly, corr};
+});
+
+// save local
+saveBtn.addEventListener('click', ()=>{
+  if(!window._last){ alert('请先生成八字'); return; }
+  const arr = JSON.parse(localStorage.getItem('bazi_records') || '[]');
+  arr.unshift({id:Date.now(), name: window._last.name || '匿名', birth: window._last.dateStr + ' ' + window._last.timeStr, data: window._last});
+  localStorage.setItem('bazi_records', JSON.stringify(arr));
+  alert('已保存到本地（浏览器）');
+});
+
+// export .doc (HTML inside doc)
+expBtn.addEventListener('click', ()=>{
+  if(!window._last){ alert('请先生成八字'); return; }
+  const r = window._last;
+  const docHtml = `
+    <html><head><meta charset="utf-8"></head><body>
+    <h1>八字命盘报告</h1>
+    <p>姓名：${r.name||'匿名'}</p>
+    <p>出生：${r.dateStr} ${r.timeStr} （UTC${r.tz>=0?'+':''}${r.tz}；经度${r.lon}）</p>
+    <h2>八字</h2><p>${r.cols.map(c=>c.join('')).join(' / ')}</p>
+    <h2>五行</h2><p>${Object.entries(r.counts).map(e=>e[0]+':'+e[1]).join(' | ')}</p>
+    <h2>用神 / 忌神</h2><p>${r.yj.yong} / ${r.yj.ji}</p>
+    <h2>未来10年（示例）</h2>${r.yearly.map(y=>`<p><strong>${y.year}</strong>：${y.text}</p>`).join('')}
+    <hr/><p>报告由离线工具生成（演示）</p>
+    </body></html>
+  `;
+  const blob = new Blob([docHtml], {type:'application/msword'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `八字报告_${(r.name||'匿名')}.doc`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+</script>
+</body>
+</html>
